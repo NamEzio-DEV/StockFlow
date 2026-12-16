@@ -1,0 +1,14 @@
+# Build output
+/target/
+
+# Local database credentials
+/config/db.properties
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+
+# OS files
+.DS_Store
+Thumbs.db
