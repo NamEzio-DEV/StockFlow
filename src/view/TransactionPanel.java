@@ -95,11 +95,13 @@ public class TransactionPanel extends JPanel {
         JButton btnOut = new JButton("Lập phiếu xuất");
         JButton btnAdj = new JButton("Lập phiếu điều chỉnh");
         JButton btnOpen = new JButton("Xem / Sửa phiếu");
+        JButton btnExport = new JButton("Xuất PDF");
         JButton btnDelete = new JButton("Xóa phiếu nháp");
         buttons.add(btnIn);
         buttons.add(btnOut);
         buttons.add(btnAdj);
         buttons.add(btnOpen);
+        buttons.add(btnExport);
         buttons.add(btnDelete);
         add(buttons, BorderLayout.SOUTH);
 
@@ -109,6 +111,7 @@ public class TransactionPanel extends JPanel {
         btnOut.addActionListener(e -> openNew(StockTransaction.OUT));
         btnAdj.addActionListener(e -> openNew(StockTransaction.ADJUST));
         btnOpen.addActionListener(e -> openSelected());
+        btnExport.addActionListener(e -> exportSelected());
         btnDelete.addActionListener(e -> deleteSelected());
         table.addMouseListener(new MouseAdapter() {
             @Override
@@ -209,6 +212,15 @@ public class TransactionPanel extends JPanel {
         if (d.isChanged()) {
             refreshTable();
         }
+    }
+
+    private void exportSelected() {
+        StockTransaction t = selected();
+        if (t == null) {
+            Ui.error(this, "Vui lòng chọn một phiếu trong bảng để xuất PDF.");
+            return;
+        }
+        Ui.run(this, () -> Ui.exportTransactionPdf(this, controller.get(t.id())));
     }
 
     private void deleteSelected() {

@@ -1,20 +1,26 @@
 package view;
 
+import model.StockTransaction;
 import util.AppException;
+import util.TransactionPdfExporter;
 
 import javax.swing.BorderFactory;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTable;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.Component;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
@@ -54,6 +60,28 @@ public final class Ui {
     public static boolean confirm(Component parent, String msg) {
         return JOptionPane.showConfirmDialog(parent, msg, "Xác nhận", JOptionPane.YES_NO_OPTION,
                 JOptionPane.QUESTION_MESSAGE) == JOptionPane.YES_OPTION;
+    }
+
+    public static void exportTransactionPdf(Component parent, StockTransaction transaction) {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Lưu phiếu PDF để in");
+        chooser.setFileFilter(new FileNameExtensionFilter("Tệp PDF (*.pdf)", "pdf"));
+        String code = transaction.code() == null ? "phieu-kho" : transaction.code();
+        chooser.setSelectedFile(new java.io.File(code + ".pdf"));
+        if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return;
+        Path path = chooser.getSelectedFile().toPath();
+        if (!path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) {
+            path = path.resolveSibling(path.getFileName() + ".pdf");
+        }
+        if (java.nio.file.Files.exists(path)
+                && !confirm(parent, "Tệp đã tồn tại. Bạn có muốn ghi đè không?")) return;
+        try {
+            TransactionPdfExporter.export(transaction, path);
+            info(parent, "Đã xuất phiếu PDF: " + path.toAbsolutePath());
+        } catch (IOException | RuntimeException e) {
+            e.printStackTrace();
+            error(parent, "Không thể xuất phiếu PDF: " + e.getMessage());
+        }
     }
 
     /** Chay hanh dong, hien loi thay vi de ung dung dung dot ngot. @return true neu khong loi. */

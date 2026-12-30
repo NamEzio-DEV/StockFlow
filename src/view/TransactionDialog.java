@@ -27,6 +27,8 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.Window;
@@ -56,12 +58,15 @@ public class TransactionDialog extends JDialog {
     private final JLabel lblStatus = new JLabel();
 
     private final JComboBox<Item> cboProduct = new JComboBox<>();
+    private final JTextField txtProductSearch = new JTextField(14);
     private final JTextField txtQty = new JTextField(6);
     private final JTextField txtPrice = new JTextField(10);
     private final JTextField txtLineNote = new JTextField(14);
     private final JLabel lblAvailable = new JLabel(" ");
     private final JLabel lblTotal = new JLabel("Tổng tiền: 0");
     private final Map<Integer, Product> products = new HashMap<>();
+    private final List<Item> allProductItems = new ArrayList<>();
+    private boolean updatingProductChoices;
 
     private final List<TransactionDetail> lines = new ArrayList<>();
     private final DefaultTableModel linesModel =
@@ -73,6 +78,7 @@ public class TransactionDialog extends JDialog {
     private final JButton btnSave = new JButton("Lưu nháp");
     private final JButton btnConfirm = new JButton("Xác nhận phiếu");
     private final JButton btnCancel = new JButton("Hủy phiếu");
+    private final JButton btnExport = new JButton("Xuất PDF");
 
     public TransactionDialog(Window owner, String type, Integer txId) {
         super(owner, StockTransaction.typeLabel(type), ModalityType.APPLICATION_MODAL);
@@ -118,21 +124,31 @@ public class TransactionDialog extends JDialog {
                 labels.toArray(new String[0]), fields.toArray(new JComponent[0])), BorderLayout.NORTH);
 
         JPanel center = new JPanel(new BorderLayout(6, 6));
-        JPanel addBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        JPanel addBar = new JPanel(new BorderLayout(4, 2));
         addBar.setBorder(BorderFactory.createTitledBorder("Dòng hàng"));
+        JPanel entryBar = new JPanel(new java.awt.GridLayout(2, 1, 0, 2));
+        JPanel productBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        JPanel detailsBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
         cboProduct.setPrototypeDisplayValue(new Item(0, "SP000 - Tên mặt hàng dài dài dài dài"));
-        addBar.add(new JLabel("Hàng hóa:"));
-        addBar.add(cboProduct);
-        addBar.add(new JLabel(StockTransaction.ADJUST.equals(type) ? "SL (+/-):" : "SL:"));
-        addBar.add(txtQty);
-        addBar.add(new JLabel("Đơn giá:"));
-        addBar.add(txtPrice);
-        addBar.add(new JLabel("Ghi chú:"));
-        addBar.add(txtLineNote);
-        addBar.add(btnAddLine);
-        addBar.add(btnRemoveLine);
+        productBar.add(new JLabel("Tìm mã/tên:"));
+        productBar.add(txtProductSearch);
+        productBar.add(new JLabel("Hàng hóa:"));
+        productBar.add(cboProduct);
+        productBar.add(new JLabel(StockTransaction.ADJUST.equals(type) ? "SL (+/-):" : "SL:"));
+        productBar.add(txtQty);
+        productBar.add(new JLabel("Đơn giá:"));
+        productBar.add(txtPrice);
+        detailsBar.add(new JLabel("Ghi chú:"));
+        detailsBar.add(txtLineNote);
+        detailsBar.add(btnAddLine);
+        detailsBar.add(btnRemoveLine);
+        entryBar.add(productBar);
+        entryBar.add(detailsBar);
+        addBar.add(entryBar, BorderLayout.CENTER);
         if (!StockTransaction.IN.equals(type)) {
-            addBar.add(lblAvailable);
+            JPanel availabilityBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            availabilityBar.add(lblAvailable);
+            addBar.add(availabilityBar, BorderLayout.SOUTH);
         }
         center.add(addBar, BorderLayout.NORTH);
 
@@ -150,10 +166,12 @@ public class TransactionDialog extends JDialog {
         buttons.add(btnSave);
         buttons.add(btnConfirm);
         buttons.add(btnCancel);
+        buttons.add(btnExport);
         buttons.add(btnClose);
         add(buttons, BorderLayout.SOUTH);
 
         cboProduct.addActionListener(e -> {
+            if (updatingProductChoices) return;
             Product p = products.get(Item.selectedId(cboProduct));
             if (p != null && !StockTransaction.ADJUST.equals(type)) {
                 txtPrice.setText(p.defaultPrice().toPlainString());
@@ -162,12 +180,24 @@ public class TransactionDialog extends JDialog {
             }
             updateAvailable();
         });
+        txtProductSearch.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { filterProducts(); }
+            @Override public void removeUpdate(DocumentEvent e) { filterProducts(); }
+            @Override public void changedUpdate(DocumentEvent e) { filterProducts(); }
+        });
         cboWarehouse.addActionListener(e -> updateAvailable());
         btnAddLine.addActionListener(e -> Ui.run(this, this::addLine));
         btnRemoveLine.addActionListener(e -> removeLine());
         btnSave.addActionListener(e -> Ui.run(this, this::saveDraft));
         btnConfirm.addActionListener(e -> Ui.run(this, this::confirmTransaction));
         btnCancel.addActionListener(e -> Ui.run(this, this::cancelTransaction));
+        btnExport.addActionListener(e -> {
+            if (txId == null) {
+                Ui.error(this, "Hãy lưu phiếu trước khi xuất PDF.");
+                return;
+            }
+            Ui.run(this, () -> Ui.exportTransactionPdf(this, controller.get(txId)));
+        });
         btnClose.addActionListener(e -> dispose());
     }
 
@@ -179,14 +209,41 @@ public class TransactionDialog extends JDialog {
         List<Product> prods = Ui.load(this, () -> new ProductController().search("", null, true));
         for (Product p : prods) {
             products.put(p.id(), p);
-            cboProduct.addItem(new Item(p.id(), p.sku() + " - " + p.name()));
+            allProductItems.add(new Item(p.id(), p.sku() + " - " + p.name()));
         }
+        filterProducts();
         txtQty.setText("");
         if (!prods.isEmpty() && !StockTransaction.ADJUST.equals(type)) {
             txtPrice.setText(prods.get(0).defaultPrice().toPlainString());
         } else {
             txtPrice.setText("0");
         }
+    }
+
+    private void filterProducts() {
+        if (allProductItems.isEmpty()) return;
+        Integer selectedId = Item.selectedId(cboProduct);
+        String query = txtProductSearch.getText().trim().toLowerCase(java.util.Locale.ROOT);
+        updatingProductChoices = true;
+        try {
+            cboProduct.removeAllItems();
+            for (Item item : allProductItems) {
+                if (query.isEmpty() || item.label().toLowerCase(java.util.Locale.ROOT).contains(query)) {
+                    cboProduct.addItem(item);
+                }
+            }
+            Item.select(cboProduct, selectedId);
+            if (cboProduct.getSelectedIndex() < 0 && cboProduct.getItemCount() > 0) {
+                cboProduct.setSelectedIndex(0);
+            }
+        } finally {
+            updatingProductChoices = false;
+        }
+        Product selected = products.get(Item.selectedId(cboProduct));
+        if (selected != null && !StockTransaction.ADJUST.equals(type)) {
+            txtPrice.setText(selected.defaultPrice().toPlainString());
+        }
+        updateAvailable();
     }
 
     private void updateAvailable() {
@@ -242,6 +299,7 @@ public class TransactionDialog extends JDialog {
         boolean cancellable = txId != null && !StockTransaction.CANCELLED.equals(status)
                 && (draft || Session.isAdmin());
         btnCancel.setEnabled(cancellable);
+        btnExport.setEnabled(txId != null);
         if (txId != null && StockTransaction.CONFIRMED.equals(status) && !Session.isAdmin()) {
             btnCancel.setToolTipText("Chỉ quản trị viên được hủy phiếu đã xác nhận");
         }
@@ -260,6 +318,23 @@ public class TransactionDialog extends JDialog {
             }
         } else if (qty <= 0) {
             throw new AppException("Số lượng phải lớn hơn 0.");
+        }
+        if (StockTransaction.OUT.equals(type)) {
+            Integer warehouseId = Item.selectedId(cboWarehouse);
+            if (warehouseId == null) {
+                throw new AppException("Vui lòng chọn kho trước khi thêm hàng xuất.");
+            }
+            int alreadyInDraft = lines.stream()
+                    .filter(d -> d.productId() == p.id())
+                    .mapToInt(TransactionDetail::quantity)
+                    .sum();
+            int requestedTotal = alreadyInDraft + qty;
+            int available = inventory.available(warehouseId, p.id());
+            if (requestedTotal > available) {
+                throw new AppException("Không đủ tồn kho để thêm " + p.sku() + " - " + p.name()
+                        + ": tồn hiện có " + available + ", số lượng sau khi gộp sẽ là " + requestedTotal
+                        + ". Hãy giảm số lượng hoặc chọn kho khác.");
+            }
         }
         BigDecimal price = Validator.money(txtPrice.getText().isBlank() ? "0" : txtPrice.getText(), "Đơn giá");
         String note = Validator.optional(txtLineNote.getText(), "Ghi chú dòng", 255);
